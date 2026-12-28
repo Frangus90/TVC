@@ -8,6 +8,81 @@ import { test } from 'node:test';
 
 const helper = fileURLToPath(new URL('./sync-release-lockfiles.ps1', import.meta.url));
 
+test('release tags the build commit on a non-default branch and refuses a conflicting tag', {
+  skip: process.platform !== 'win32' && 'The release script uses Windows PowerShell',
+}, () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'tvc-release-tag-test-'));
+  const cwd = join(fixture, 'work');
+  const run = (command, args, success = true) => {
+    const result = spawnSync(command, args, {
+      cwd, encoding: 'utf8', env: { ...process.env, GIT_ALLOW_PROTOCOL: 'file' },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, success, result.stdout + result.stderr);
+    return result.stdout.trim();
+  };
+  const git = (...args) => run('git', args);
+  const release = success => run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '../run.ps1'], success);
+  try {
+    for (const dir of ['scripts', 'src/lib/components/layout', 'src-tauri/target/release/bundle/nsis', '../.tauri']) {
+      mkdirSync(join(cwd, dir), { recursive: true });
+    }
+    const write = (path, value) => writeFileSync(join(cwd, path), value);
+    write('scripts/release.ps1', readFileSync(new URL('./release.ps1', import.meta.url)));
+    write('scripts/sync-release-lockfiles.ps1', 'param($ProjectRoot)');
+    write('package.json', '{"version": "1.0.0"}');
+    write('src-tauri/tauri.conf.json', '{"version": "1.0.0"}');
+    write('src-tauri/Cargo.toml', '[package]\nversion = "1.0.0"\n');
+    write('src/lib/components/layout/Sidebar.svelte', '<p>v1.0.0</p>');
+    write('CHANGELOG.md', '## [1.0.1] - Unreleased\n');
+    write('.gitignore', 'src-tauri/target/\n');
+    write('../.tauri/tvc-pwd.key', 'fixture');
+    write('../run.ps1', `
+      $env:USERPROFILE = $PSScriptRoot
+      $env:TEMP = $PSScriptRoot
+      function Read-Host { 'y' }
+      function node { $global:LASTEXITCODE = 0 }
+      function cargo { $global:LASTEXITCODE = 0 }
+      function npm {
+        git rev-parse HEAD | Set-Content ../built.txt -Encoding ascii
+        Set-Content src-tauri/target/release/bundle/nsis/TVC_1.0.1_x64-setup.exe.sig 'signature'
+      }
+      function gh {
+        if ($args[1] -eq 'create') { Set-Content ../published.txt ($args -join ' ') -Encoding ascii }
+        $global:LASTEXITCODE = 0
+      }
+      & ./scripts/release.ps1 -Version 1.0.1 -Notes 'Fixture notes'
+    `);
+    git('init', '--bare', '-b', 'main', '../origin.git');
+    git('init', '-b', 'main');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.com');
+    git('config', 'commit.gpgSign', 'false');
+    git('remote', 'add', 'origin', '../origin.git');
+    git('add', '-A');
+    git('commit', '-m', 'Base');
+    git('push', 'origin', 'main', 'main:refs/tags/v1.0.1');
+    git('switch', '-c', 'feature');
+    git('push', '-u', 'origin', 'feature');
+    const remoteTag = () => git('--git-dir=../origin.git', 'rev-parse', 'refs/tags/v1.0.1');
+    const published = () => readFileSync(join(fixture, 'published.txt'), 'utf8');
+
+    release(false);
+    assert.equal(remoteTag(), git('rev-parse', 'main'));
+    assert.throws(published, { code: 'ENOENT' });
+    git('--git-dir=../origin.git', 'tag', '-d', 'v1.0.1');
+    release(true);
+    const built = readFileSync(join(fixture, 'built.txt'), 'utf8').trim();
+    assert.equal(remoteTag(), built);
+    assert.equal(built, git('rev-parse', 'feature~1'), 'Exclude the post-release changelog commit');
+    assert.match(published(), /--verify-tag\b/);
+    assert.ok(published().includes(`--target ${built}`));
+  } finally {
+    assert.ok(resolve(fixture).startsWith(resolve(tmpdir()) + sep));
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('release lock files recover an interrupted version bump and stay synchronized', {
   skip: process.platform !== 'win32' && 'The release script uses Windows PowerShell',
 }, () => {

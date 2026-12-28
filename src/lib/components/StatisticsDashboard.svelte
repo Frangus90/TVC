@@ -58,9 +58,8 @@
       return;
     }
     const title = item.item_type === "episode" ? item.show_name || item.name : item.name;
-    const query = item.year ? `${title} ${item.year}` : title;
     openTierSearchModal(item.item_type === "movie" ? "movies" : "shows", {
-      query,
+      query: title,
       historyId: item.id,
       itemType: item.item_type,
     });

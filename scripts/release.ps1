@@ -125,21 +125,15 @@ if (-not $Version) {
     }
 }
 
-# Check if this version/tag already exists
-$tagExists = $false
+# Check for an existing release. The tag push below handles tags without releases.
 $releaseExists = $false
 try {
     $existingRelease = gh release view "v$Version" --json tagName 2>$null | ConvertFrom-Json
     if ($existingRelease) {
         $releaseExists = $true
-        $tagExists = $true
     }
 } catch {
-    # Release doesn't exist, check if tag exists
-    $tagCheck = git tag -l "v$Version" 2>$null
-    if ($tagCheck) {
-        $tagExists = $true
-    }
+    # No release found. Never overwrite an existing remote tag on publish.
 }
 
 if ($releaseExists) {
@@ -161,9 +155,6 @@ if ($releaseExists) {
         Write-Host "Cancelled."
         exit 0
     }
-} elseif ($tagExists) {
-    Write-Info "`nTag v$Version exists but has no release (was deleted)"
-    Write-Host "The release will be uploaded to the existing tag."
 }
 
 # Helper function for manual notes entry
@@ -327,17 +318,22 @@ Write-Step "Committing pending changes..."
 Push-Location $ProjectRoot
 try {
     $pending = git status --porcelain
+    if ($LASTEXITCODE -ne 0) { throw "Could not check the release working tree" }
     if ($pending) {
         git add -A
         if ($LASTEXITCODE -ne 0) { throw "git add failed" }
         git commit -m "Check the changelog"
         if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
-        git push
-        if ($LASTEXITCODE -ne 0) { throw "git push failed" }
-        Write-Success "  Committed and pushed pending changes"
     } else {
         Write-Info "  No pending changes to commit"
     }
+
+    # A retry can have unpushed commits even when the working tree is clean.
+    git push
+    if ($LASTEXITCODE -ne 0) { throw "git push failed" }
+    $releaseCommit = git rev-parse --verify HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $releaseCommit) { throw "Could not identify the release commit" }
+    Write-Success "  Building v$Version from $releaseCommit"
 } finally {
     Pop-Location
 }
@@ -430,10 +426,16 @@ Set-Content -Path $releaseNotesFile -Value $releaseNotesContent -Encoding UTF8
 
 Push-Location $ProjectRoot
 try {
+    # Push only the commit we built. A conflicting remote tag must fail, even on retry.
+    git push --no-follow-tags origin "${releaseCommit}:refs/tags/v$Version"
+    if ($LASTEXITCODE -ne 0) { throw "Could not tag $releaseCommit as v$Version on origin. Release stopped." }
+
     $result = gh release create "v$Version" `
         "$bundlePath\$exeName" `
         "$bundlePath\$exeName.sig" `
         "$bundlePath\latest.json" `
+        --verify-tag `
+        --target $releaseCommit `
         --title "v$Version" `
         --notes-file $releaseNotesFile 2>&1
 

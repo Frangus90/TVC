@@ -2,6 +2,12 @@
 
 All notable changes to TVC will be documented in this file.
 
+## [0.15.5] - Unreleased
+
+### Watch History
+
+- When you match a Plex play, TVC now searches TMDB by title alone so an incorrect year won't hide the right movie or show.
+
 ## [0.15.4] - 15.11.2026
 
 ### Watch History
