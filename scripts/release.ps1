@@ -68,7 +68,13 @@ try {
 if ($latestRelease) {
     Write-Host "Latest GitHub release: " -NoNewline
     Write-Host $latestRelease.tagName -ForegroundColor Green -NoNewline
-    Write-Host " (published: $($latestRelease.publishedAt.Substring(0,10)))"
+    # ConvertFrom-Json can return either a timestamp string or a DateTime.
+    if ($latestRelease.publishedAt) {
+        $publishedDate = ([datetimeoffset]$latestRelease.publishedAt).LocalDateTime.ToString('dd.MM.yyyy')
+        Write-Host " (published: $publishedDate)"
+    } else {
+        Write-Host ""
+    }
 } else {
     Write-Info "No existing releases found on GitHub"
 }

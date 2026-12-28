@@ -48,6 +48,9 @@ test('release tags the build commit on a non-default branch and refuses a confli
         Set-Content src-tauri/target/release/bundle/nsis/TVC_1.0.1_x64-setup.exe.sig 'signature'
       }
       function gh {
+        if ($args[1] -eq 'view' -and $args[2] -eq '--json') {
+          '{"tagName":"v1.0.0","publishedAt":"2026-11-15T11:47:59Z","name":"v1.0.0"}'
+        }
         if ($args[1] -eq 'create') { Set-Content ../published.txt ($args -join ' ') -Encoding ascii }
         $global:LASTEXITCODE = 0
       }
@@ -67,7 +70,10 @@ test('release tags the build commit on a non-default branch and refuses a confli
     const remoteTag = () => git('--git-dir=../origin.git', 'rev-parse', 'refs/tags/v1.0.1');
     const published = () => readFileSync(join(fixture, 'published.txt'), 'utf8');
 
-    release(false);
+    const previousDate = new Date('2026-11-15T11:47:59Z').toLocaleDateString('de-DE', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+    });
+    assert.ok(release(false).includes(`(published: ${previousDate})`), 'Display the previous release date before tagging');
     assert.equal(remoteTag(), git('rev-parse', 'main'));
     assert.throws(published, { code: 'ENOENT' });
     git('--git-dir=../origin.git', 'tag', '-d', 'v1.0.1');
